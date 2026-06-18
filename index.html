@@ -1,0 +1,540 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Sun, Droplet, Wind, Zap, Activity, Award, BookOpen, Play, Pause, RotateCcw, CheckCircle2, ChevronRight, AlertCircle } from 'lucide-react';
+
+const LEVEL_CONFIG = {
+  1: {
+    title: "Màn 1: Bí ẩn của ánh sáng",
+    goal: "Tạo ra 50 ATP",
+    hint: "Thực vật có màu xanh lục. Theo bạn, chúng sẽ hấp thụ tốt nhất và kém nhất ánh sáng màu nào? Hãy thử thay đổi 'Màu sắc ánh sáng' để tìm ra câu trả lời.",
+    check: (state) => state.atp >= 50,
+    lockedVars: ['waterLevel'] // Khóa nước ở màn 1 để tập trung vào ánh sáng
+  },
+  2: {
+    title: "Màn 2: Nguồn gốc của sự sống",
+    goal: "Tạo ra 30 phân tử O₂",
+    hint: "Ánh sáng đã tối ưu, nhưng hệ thống vẫn không tạo ra O₂. Quá trình 'quang phân li' đang thiếu nguyên liệu gì? Hãy điều chỉnh thanh trượt tương ứng.",
+    check: (state) => state.o2 >= 30,
+    lockedVars: [], // Mở khóa nước
+    initWater: 0 // Đặt nước về 0 lúc đầu màn 2
+  },
+  3: {
+    title: "Màn 3: Nhà máy hoàn hảo",
+    goal: "Đạt 1000 Điểm",
+    hint: "Cường độ ánh sáng càng cao thì càng tốt? Nhưng nếu cường độ cao mà thiếu nước thì sao? Hãy phối hợp cả 3 yếu tố để đạt hiệu suất cao nhất.",
+    check: (state) => state.score >= 1000,
+    lockedVars: []
+  }
+};
+
+const COLOR_EFFICIENCY = {
+  white: 0.8,
+  red: 1.0,
+  blue: 0.9,
+  green: 0.1
+};
+
+export default function App() {
+  // Trạng thái mô phỏng
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [level, setLevel] = useState(1);
+  const [showSummary, setShowSummary] = useState(false);
+  const [bubbles, setBubbles] = useState([]);
+  const bubbleIdCounter = useRef(0);
+
+  // Biến số độc lập (Người dùng điều chỉnh)
+  const [lightIntensity, setLightIntensity] = useState(80); // 0 - 100
+  const [lightColor, setLightColor] = useState('white');
+  const [waterLevel, setWaterLevel] = useState(100); // 0 - 100
+
+  // Biến số phụ thuộc (Kết quả)
+  const [atp, setAtp] = useState(0);
+  const [nadph, setNadph] = useState(0);
+  const [o2, setO2] = useState(0);
+  const [score, setScore] = useState(0);
+  
+  // Hiệu suất hiện tại (0 - 1)
+  const [efficiency, setEfficiency] = useState(0);
+  const [badges, setBadges] = useState([]);
+  const [feedback, setFeedback] = useState("");
+
+  // Hàm tính toán hiệu suất
+  const calculateEfficiency = () => {
+    const colorFactor = COLOR_EFFICIENCY[lightColor];
+    const lightFactor = lightIntensity / 100;
+    
+    // Nước là yếu tố giới hạn (Limiting factor)
+    let waterFactor = waterLevel / 100;
+    if (waterLevel < 10) waterFactor = 0; 
+    
+    // Nếu cường độ sáng quá cao mà thiếu nước thì hiệu suất giảm mạnh (mô phỏng héo/đóng khí khổng)
+    if (lightIntensity > 80 && waterLevel < 40) {
+      waterFactor *= 0.5;
+    }
+
+    return colorFactor * lightFactor * waterFactor;
+  };
+
+  // Vòng lặp mô phỏng chính
+  useEffect(() => {
+    let interval;
+    if (isPlaying && !showSummary) {
+      interval = setInterval(() => {
+        const currentEff = calculateEfficiency();
+        setEfficiency(currentEff);
+
+        if (currentEff > 0) {
+          // Cập nhật sản phẩm
+          setAtp(prev => +(prev + currentEff * 2).toFixed(1));
+          setNadph(prev => +(prev + currentEff * 1.5).toFixed(1));
+          
+          // O2 sinh ra từ quang phân li nước
+          if (waterLevel > 10) {
+             setO2(prev => +(prev + currentEff * 1).toFixed(1));
+             
+             // Tạo bong bóng O2 trực quan (giới hạn số lượng hiển thị)
+             if (Math.random() < currentEff && bubbles.length < 25) {
+                const newBubble = {
+                  id: bubbleIdCounter.current++,
+                  // Cho bong bóng lan rộng hơn trong khung lớn
+                  left: 25 + Math.random() * 50, 
+                  // Bong bóng to và rõ hơn
+                  size: 10 + Math.random() * 16 
+                };
+                setBubbles(prev => [...prev, newBubble]);
+                
+                // Tự xóa bong bóng sau 2.5s
+                setTimeout(() => {
+                  setBubbles(prev => prev.filter(b => b.id !== newBubble.id));
+                }, 2500);
+             }
+          }
+          
+          setScore(prev => prev + Math.floor(currentEff * 10));
+        }
+
+        // Kiểm tra điều kiện qua màn
+        const currentConfig = LEVEL_CONFIG[level];
+        if (currentConfig && currentConfig.check({atp, o2, score})) {
+          handleLevelComplete();
+        }
+
+      }, 500); // Mỗi 0.5 giây
+    } else {
+       setEfficiency(0);
+    }
+    return () => clearInterval(interval);
+  }, [isPlaying, lightIntensity, lightColor, waterLevel, level, showSummary, atp, o2, score]);
+
+  // Thiết lập khi sang màn mới
+  useEffect(() => {
+    if (level === 2 && LEVEL_CONFIG[level].initWater !== undefined) {
+      setWaterLevel(LEVEL_CONFIG[level].initWater);
+    }
+  }, [level]);
+
+  const handleLevelComplete = () => {
+    setIsPlaying(false);
+    if (level === 1) {
+      setBadges([...badges, "Thợ săn Ánh sáng"]);
+      setFeedback("Tuyệt vời! Bạn đã phát hiện ra diệp lục hấp thụ mạnh nhất ánh sáng Đỏ/Xanh tím và phản xạ ánh sáng Xanh lục.");
+    } else if (level === 2) {
+      setBadges([...badges, "Bậc thầy H₂O"]);
+      setFeedback("Chính xác! Nước chính là nguồn cung cấp electron và H+, đồng thời giải phóng O₂ qua quá trình quang phân li.");
+    } else if (level === 3) {
+      setBadges([...badges, "Chuyên gia Sinh lí thực vật"]);
+      setFeedback("Xuất sắc! Bạn đã hiểu được sự phối hợp đồng bộ giữa các nhân tố sinh thái.");
+      setShowSummary(true);
+      return;
+    }
+    
+    // Chuyển màn sau 4s đọc feedback
+    setTimeout(() => {
+      setLevel(level + 1);
+      setFeedback("");
+      setIsPlaying(true);
+    }, 4000);
+  };
+
+  const resetSim = () => {
+    setIsPlaying(false);
+    setLevel(1);
+    setShowSummary(false);
+    setLightIntensity(80);
+    setLightColor('white');
+    setWaterLevel(100);
+    setAtp(0);
+    setNadph(0);
+    setO2(0);
+    setScore(0);
+    setBadges([]);
+    setFeedback("");
+    setBubbles([]);
+  };
+
+  const getLightColorHex = () => {
+    switch (lightColor) {
+      case 'red': return '#ef4444'; // red-500
+      case 'blue': return '#3b82f6'; // blue-500
+      case 'green': return '#22c55e'; // green-500
+      default: return '#fef08a'; // yellow-200 (white/sunlight)
+    }
+  };
+
+  // --- UI Components ---
+  if (showSummary) {
+    return <SummaryScreen resetSim={resetSim} badges={badges} score={score} />;
+  }
+
+  const currentLevelConfig = LEVEL_CONFIG[level];
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-4 md:p-6 font-sans text-slate-800 flex flex-col items-center">
+      
+      <style>{`
+        @keyframes floatUp {
+          0% { transform: translateY(0) scale(1); opacity: 0.8; }
+          100% { transform: translateY(-220px) scale(2); opacity: 0; }
+        }
+        .bubble-anim {
+          animation: floatUp 2.5s ease-in forwards;
+        }
+        @keyframes pulseLight {
+          0% { opacity: 0.4; }
+          50% { opacity: 0.8; }
+          100% { opacity: 0.4; }
+        }
+        .light-ray {
+          animation: pulseLight 1.5s infinite;
+        }
+        @keyframes flowWater {
+          0% { stroke-dashoffset: 24; }
+          100% { stroke-dashoffset: 0; }
+        }
+        .water-flow {
+          stroke-dasharray: 8, 4;
+          animation: flowWater 1s linear infinite;
+        }
+      `}</style>
+
+      {/* Header - Thiết kế gọn gàng */}
+      <div className="max-w-7xl w-full bg-white rounded-2xl shadow-sm p-4 mb-4 flex flex-col md:flex-row justify-between items-center gap-4 border border-slate-200">
+        <div>
+          <h1 className="text-xl md:text-2xl font-bold text-emerald-700 flex items-center gap-2">
+            <Activity className="w-7 h-7" /> Lab Ảo: Pha sáng Quang hợp
+          </h1>
+          <p className="text-xs md:text-sm text-slate-500 font-medium">Cấp độ hiện tại: {currentLevelConfig.title}</p>
+        </div>
+        <div className="flex items-center gap-6">
+          <div className="text-center">
+            <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Điểm số</p>
+            <p className="text-2xl font-black text-amber-500">{score}</p>
+          </div>
+          <div className="flex gap-1.5">
+            {badges.map((b, i) => (
+              <div key={i} title={b} className="bg-amber-100 text-amber-600 p-2 rounded-full shadow-sm">
+                <Award className="w-5 h-5" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Thông báo qua màn */}
+      {feedback && (
+        <div className="max-w-7xl w-full bg-emerald-100 border-l-4 border-emerald-500 text-emerald-800 p-4 rounded-lg mb-4 shadow-sm flex items-start gap-3 transition-all">
+          <CheckCircle2 className="w-6 h-6 flex-shrink-0 mt-0.5" />
+          <p className="font-medium text-base md:text-lg">{feedback}</p>
+        </div>
+      )}
+
+      {/* Main Content Area - Đã đảo thứ tự: Lục lạp (bên trái), Bảng điều khiển (bên phải) */}
+      <div className="max-w-7xl w-full grid grid-cols-1 lg:grid-cols-4 gap-4 items-stretch">
+        
+        {/* Left: Simulation Canvas (Chiếm tới 3 cột bên trái - Rất rộng và thoáng để quan sát) */}
+        <div className="col-span-1 lg:col-span-3 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col relative overflow-hidden min-h-[520px] lg:min-h-[580px]">
+          
+          {/* Light Rays - Luồng ánh sáng rộng theo tỷ lệ màn hình mới */}
+          {isPlaying && lightIntensity > 0 && (
+            <div 
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-[800px] h-64 lg:h-80 light-ray pointer-events-none z-0"
+              style={{
+                background: `linear-gradient(to bottom, ${getLightColorHex()}aa, transparent)`,
+                opacity: lightIntensity / 100
+              }}
+            ></div>
+          )}
+
+          <div className="flex justify-between items-center z-10 mb-2">
+            <div className="flex flex-col">
+              <h2 className="text-lg font-bold text-slate-700 flex items-center gap-2">
+                <Sun className="w-5 h-5 text-amber-500" /> MÀNG THILACOIT (LỤC LẠP)
+              </h2>
+              <span className="text-xs text-slate-400 italic">Quá trình quang phân li nước và tổng hợp năng lượng diễn ra tại đây</span>
+            </div>
+            <div className={`px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 transition-colors shadow-sm ${efficiency > 0.7 ? 'bg-emerald-100 text-emerald-700' : efficiency > 0.3 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+              Hiệu suất quang hợp: {Math.round(efficiency * 100)}%
+            </div>
+          </div>
+
+          {/* Sơ đồ lục lạp lớn & Trực quan dòng chất */}
+          <div className="flex-1 flex justify-center items-center relative mt-2 z-10">
+            
+            {/* O2 Bubbles bay trực tiếp từ Thilacoit lên */}
+            {bubbles.map(b => (
+              <div 
+                key={b.id} 
+                className="absolute bg-blue-100 border border-blue-400 rounded-full bubble-anim z-30 shadow flex items-center justify-center text-[8px] font-black text-blue-700 select-none pointer-events-none"
+                style={{
+                  left: `${b.left}%`,
+                  bottom: '40%',
+                  width: `${b.size}px`,
+                  height: `${b.size}px`
+                }}
+              >
+                O₂
+              </div>
+            ))}
+
+            {/* Dòng nước dẫn trực quan từ rễ/môi trường ngoài đi vào */}
+            {isPlaying && waterLevel > 10 && (
+              <div className="absolute left-6 bottom-16 flex flex-col items-center text-blue-500 animate-pulse text-xs font-bold z-20">
+                <span>Nước (H₂O)</span>
+                <svg className="w-6 h-12" viewBox="0 0 24 50">
+                  <path d="M12 45 L12 5" fill="none" stroke="#3b82f6" strokeWidth="4" className="water-flow" />
+                  <path d="M12 5 L6 12 M12 5 L18 12" fill="none" stroke="#3b82f6" strokeWidth="3" />
+                </svg>
+              </div>
+            )}
+
+            {/* Khung lục lạp được thiết kế cực lớn */}
+            <div className="w-full max-w-[760px] h-[280px] lg:h-[360px] bg-emerald-50 border-8 border-green-600 rounded-[120px] lg:rounded-[160px] relative flex justify-center items-center shadow-inner overflow-hidden border-double">
+              
+              {/* Vùng chất nền (Stroma) */}
+              <div className="absolute top-3 left-8 text-green-800/40 text-xs font-bold uppercase tracking-wider select-none">
+                Chất nền (Stroma)
+              </div>
+
+              {/* Nhãn màng Thilacoit */}
+              <div className="absolute bottom-16 right-10 text-emerald-700 text-xs font-bold bg-white/70 px-2 py-1 rounded shadow-sm select-none border border-emerald-200">
+                Hạt Grana (Xếp chồng Thilacoit)
+              </div>
+
+              {/* Thylakoid Stacks (Grana) */}
+              <div className="flex gap-12 md:gap-16 lg:gap-20 z-10">
+                {[1, 2, 3].map(stack => (
+                  <div key={stack} className="flex flex-col gap-2 relative">
+                    {[1, 2, 3, 4].map(disc => (
+                       <div 
+                         key={disc} 
+                         className="w-20 md:w-28 lg:w-36 h-6 md:h-8 lg:h-10 bg-gradient-to-r from-green-500 to-green-700 rounded-full shadow-lg border-b-4 border-green-900 transition-all flex items-center justify-center" 
+                         style={{ 
+                           opacity: isPlaying ? 0.85 + (efficiency * 0.15) : 0.85,
+                           transform: isPlaying ? `scale(${1 + (efficiency * 0.05)})` : 'scale(1)'
+                         }}
+                       >
+                         {disc === 1 && <span className="text-[9px] md:text-xs text-white/80 font-black tracking-widest">THILACOIT</span>}
+                       </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              {/* Thước đo nước bên trong Lục lạp */}
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-64 h-4 bg-slate-200 rounded-full overflow-hidden shadow-inner border border-slate-300 flex items-center justify-center">
+                 <div className="h-full bg-blue-500/80 transition-all duration-300" style={{ width: `${waterLevel}%` }}></div>
+                 <span className="absolute text-[10px] font-bold text-slate-700">LƯỢNG NƯỚC: {waterLevel}%</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Chỉ số sản phẩm đầu ra */}
+          <div className="grid grid-cols-3 gap-4 mt-2 z-20">
+            <div className="bg-slate-900 text-white px-4 py-3 rounded-xl flex items-center justify-between shadow border border-slate-700">
+               <div className="flex items-center gap-2">
+                 <Zap className="w-5 h-5 text-amber-400" />
+                 <span className="text-xs md:text-sm font-bold text-slate-300">Năng lượng ATP</span>
+               </div>
+               <span className="text-base md:text-lg font-black font-mono text-amber-400">{Math.floor(atp)}</span>
+            </div>
+            <div className="bg-slate-900 text-white px-4 py-3 rounded-xl flex items-center justify-between shadow border border-slate-700">
+               <div className="flex items-center gap-2">
+                 <Zap className="w-5 h-5 text-purple-400" />
+                 <span className="text-xs md:text-sm font-bold text-slate-300">Khử NADPH</span>
+               </div>
+               <span className="text-base md:text-lg font-black font-mono text-purple-400">{Math.floor(nadph)}</span>
+            </div>
+            <div className="bg-blue-50 text-blue-900 px-4 py-3 rounded-xl flex items-center justify-between shadow border border-blue-200">
+               <div className="flex items-center gap-2">
+                 <Wind className="w-5 h-5 text-blue-500" />
+                 <span className="text-xs md:text-sm font-bold text-blue-700">Khí Oxy (O₂)</span>
+               </div>
+               <span className="text-base md:text-lg font-black font-mono text-blue-600">{Math.floor(o2)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Controls Area (Chỉ chiếm 1 cột bên phải - Nhỏ gọn, dễ tinh chỉnh) */}
+        <div className="col-span-1 lg:col-span-1 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col overflow-hidden h-full">
+          
+          <div className="bg-slate-800 text-white p-4 flex justify-between items-center">
+            <h3 className="text-sm font-bold uppercase tracking-wider">Bộ tinh chỉnh</h3>
+            <button 
+              onClick={() => setIsPlaying(!isPlaying)}
+              className={`p-2 rounded-full flex items-center justify-center transition-colors shadow-md ${isPlaying ? 'bg-red-500 hover:bg-red-600' : 'bg-emerald-500 hover:bg-emerald-600'}`}
+            >
+              {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+            </button>
+          </div>
+
+          <div className="p-4 flex-1 flex flex-col gap-6">
+            
+            {/* Variable 1: Light Intensity */}
+            <div>
+              <label className="flex justify-between text-xs font-bold text-slate-700 mb-2">
+                <span className="flex items-center gap-1"><Sun className="w-4 h-4 text-amber-500" /> Cường độ sáng</span>
+                <span className="text-amber-600">{lightIntensity}%</span>
+              </label>
+              <input 
+                type="range" min="0" max="100" 
+                value={lightIntensity}
+                onChange={(e) => setLightIntensity(Number(e.target.value))}
+                className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-amber-500"
+              />
+            </div>
+
+            {/* Variable 2: Light Color */}
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-2">
+                Màu sắc ánh sáng
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button 
+                  onClick={() => setLightColor('white')}
+                  className={`py-1.5 rounded-lg text-xs font-bold border transition-all ${lightColor === 'white' ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-slate-200 hover:border-amber-200 hover:bg-amber-50/20'}`}
+                >Trắng</button>
+                <button 
+                  onClick={() => setLightColor('red')}
+                  className={`py-1.5 rounded-lg text-xs font-bold border transition-all ${lightColor === 'red' ? 'border-red-500 bg-red-50 text-red-800' : 'border-slate-200 hover:border-red-200 hover:bg-red-50/20'}`}
+                >Đỏ</button>
+                <button 
+                  onClick={() => setLightColor('blue')}
+                  className={`py-1.5 rounded-lg text-xs font-bold border transition-all ${lightColor === 'blue' ? 'border-blue-500 bg-blue-50 text-blue-800' : 'border-slate-200 hover:border-blue-200 hover:bg-blue-50/20'}`}
+                >Xanh Tím</button>
+                <button 
+                  onClick={() => setLightColor('green')}
+                  className={`py-1.5 rounded-lg text-xs font-bold border transition-all ${lightColor === 'green' ? 'border-green-500 bg-green-50 text-green-800' : 'border-slate-200 hover:border-green-200 hover:bg-green-50/20'}`}
+                >Xanh Lục</button>
+              </div>
+            </div>
+
+            {/* Variable 3: Water */}
+            <div className={`transition-opacity ${currentLevelConfig.lockedVars.includes('waterLevel') ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
+              <label className="flex justify-between text-xs font-bold text-slate-700 mb-2">
+                <span className="flex items-center gap-1"><Droplet className="w-4 h-4 text-blue-500" /> Nước tưới</span>
+                <span className="text-blue-600">{waterLevel}%</span>
+              </label>
+              <input 
+                type="range" min="0" max="100" 
+                value={waterLevel}
+                onChange={(e) => setWaterLevel(Number(e.target.value))}
+                className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-500"
+              />
+              {currentLevelConfig.lockedVars.includes('waterLevel') && (
+                <p className="text-[10px] text-slate-400 mt-1 italic font-medium">Khóa ở Cấp độ này</p>
+              )}
+            </div>
+            
+          </div>
+        </div>
+
+      </div>
+
+      {/* Bottom: Task & Guiding Questions */}
+      <div className="max-w-7xl w-full mt-4 bg-amber-50 rounded-2xl p-5 border-2 border-amber-200 shadow-sm relative overflow-hidden">
+        <div className="absolute top-0 right-0 p-4 opacity-5">
+           <BookOpen className="w-32 h-32" />
+         </div>
+        
+        <h3 className="text-base md:text-lg font-black text-amber-800 mb-2 flex items-center gap-2">
+          <AlertCircle className="w-5 h-5"/> Nhiệm vụ: {currentLevelConfig.goal}
+        </h3>
+        
+        <p className="text-slate-700 font-medium leading-relaxed mb-4 z-10 relative text-sm md:text-base">
+          {currentLevelConfig.hint}
+        </p>
+        
+        {!isPlaying && !feedback && (
+          <button 
+            onClick={() => setIsPlaying(true)}
+            className="bg-amber-500 hover:bg-amber-600 text-white px-6 py-2 rounded-full font-bold shadow transition-all flex items-center gap-2 text-sm"
+          >
+            Bắt đầu thí nghiệm <Play className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+    </div>
+  );
+}
+
+// --- Component Tổng Kết (Hiển thị sau khi hoàn thành game) ---
+function SummaryScreen({ resetSim, badges, score }) {
+  return (
+    <div className="min-h-screen bg-emerald-50 p-4 md:p-8 flex items-center justify-center font-sans">
+      <div className="max-w-4xl w-full bg-white rounded-3xl shadow-xl overflow-hidden animate-in fade-in zoom-in duration-500">
+        
+        <div className="bg-emerald-600 text-white p-8 text-center relative">
+          <Award className="w-16 h-16 mx-auto mb-4 text-emerald-200" />
+          <h1 className="text-3xl font-black mb-2">Thí nghiệm Thành công!</h1>
+          <p className="text-emerald-100 text-lg">Bạn đã khám phá thành công các quy luật của Pha Sáng Quang Hợp.</p>
+        </div>
+
+        <div className="p-8">
+          <div className="flex justify-center gap-6 mb-8">
+            {badges.map((b, i) => (
+              <div key={i} className="flex flex-col items-center">
+                <div className="w-16 h-16 rounded-full bg-amber-100 flex items-center justify-center mb-2 shadow-sm border-2 border-amber-300">
+                  <Award className="w-8 h-8 text-amber-500" />
+                </div>
+                <span className="text-xs font-bold text-slate-700">{b}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 mb-8">
+            <h2 className="text-xl font-bold text-slate-800 mb-4 border-b pb-2">Tổng kết Kiến thức</h2>
+            
+            <div className="space-y-4 text-slate-700 text-base">
+              <p><strong>1. Nơi diễn ra:</strong> Màng Thilacoit của lục lạp.</p>
+              <p><strong>2. Điều kiện bắt buộc:</strong> Phải có ánh sáng.</p>
+              <p><strong>3. Nguyên liệu:</strong> H₂O, ADP, NADP+.</p>
+              <p><strong>4. Sản phẩm:</strong> ATP, NADPH (cung cấp năng lượng cho pha tối) và O₂ (thải ra môi trường).</p>
+              
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-emerald-100 my-4 text-center">
+                <p className="font-mono text-sm md:text-lg font-bold text-emerald-700">
+                  H₂O + ADP + P<sub>i</sub> + NADP⁺ 
+                  <span className="mx-2 text-amber-500">→ (Ánh sáng, Diệp lục) →</span> 
+                  O₂ + ATP + NADPH + H⁺
+                </p>
+              </div>
+
+              <div className="bg-blue-50 p-5 rounded-xl border border-blue-100">
+                <h3 className="font-bold text-blue-800 mb-2 flex items-center gap-2 text-base"><Wind className="w-4 h-4"/> Ứng dụng Thực tiễn</h3>
+                <p className="text-sm leading-relaxed">Hiểu được thực vật hấp thụ mạnh ánh sáng Đỏ và Xanh tím, con người đã ứng dụng <strong>Đèn LED Nông nghiệp</strong> chuyên dụng (chỉ phát ra tia đỏ và xanh) để trồng rau trong nhà màng/nhà kính, giúp cây quang hợp tối đa mà tiết kiệm điện năng so với dùng ánh sáng trắng.</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-center">
+             <button 
+                onClick={resetSim}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg hover:shadow-emerald-500/30 text-base"
+              >
+                <RotateCcw className="w-5 h-5" /> Thực hiện lại Thí nghiệm
+             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
